@@ -1,14 +1,14 @@
--- SQL Server 2022. Run this whole file. Creates GSHG_Shared_v2 and loads fictional data.
+-- SQL Server 2022. Run this whole file. Creates GSHG_Team and loads fictional data.
 -- Re-running leaves existing tables and data untouched.
--- After the build, run database/02_verify.sql on the same SQL Server.
+-- Then run 02_room_availability.sql and 03_verify.sql on the same SQL Server.
 USE [master];
 GO
 
-IF DB_ID(N'GSHG_Shared_v2') IS NULL
-    EXEC (N'CREATE DATABASE [GSHG_Shared_v2];');
+IF DB_ID(N'GSHG_Team') IS NULL
+    EXEC (N'CREATE DATABASE [GSHG_Team];');
 GO
 
-USE [GSHG_Shared_v2];
+USE [GSHG_Team];
 GO
 
 SET NOCOUNT ON;
@@ -20,15 +20,27 @@ SET ANSI_WARNINGS ON;
 SET ARITHABORT ON;
 SET CONCAT_NULL_YIELDS_NULL ON;
 SET NUMERIC_ROUNDABORT OFF;
-IF DB_NAME() <> N'GSHG_Shared_v2'
-    THROW 51000, 'Could not select GSHG_Shared_v2. Check the preceding SQL Server error.', 1;
+IF DB_NAME() <> N'GSHG_Team'
+    THROW 51000, 'Could not select GSHG_Team. Check the preceding SQL Server error.', 1;
 IF @@TRANCOUNT <> 0
     THROW 51001, 'Open a new query connection and run this whole file there.', 1;
 
 IF EXISTS (SELECT 1 FROM sys.tables WHERE is_ms_shipped = 0)
 BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.check_constraints
+        WHERE parent_object_id = OBJECT_ID(N'dbo.BillLine', N'U')
+          AND name = N'CK_BillLine'
+          AND is_disabled = 0 AND is_not_trusted = 0
+          AND definition LIKE N'%''PENALTY''%'
+          AND definition NOT LIKE N'%''CANCELLATION''%'
+          AND definition NOT LIKE N'%''NOSHOW''%'
+    )
+        THROW 51002, 'GSHG_Team already contains an older or different schema. No changes made. Use a fresh database name.', 1;
+
     SELECT DB_NAME() AS DatabaseName, COUNT(*) AS UserTables,
-           'Existing tables found. No changes made.' AS SetupStatus
+           'Existing PENALTY build found. No changes made.' AS SetupStatus
     FROM sys.tables WHERE is_ms_shipped = 0;
     RETURN;
 END;
@@ -308,7 +320,13 @@ CREATE TABLE dbo.[BillLine] (
     PRIMARY KEY (BillLineID),
     FOREIGN KEY (BillID) REFERENCES dbo.[Bill] (BillID),
     UNIQUE (BillID,PostingKey),
-    CONSTRAINT CK_BillLine CHECK (Quantity>0 AND ((LineType='DISCOUNT' AND UnitAmount<0) OR LineType='ADJUSTMENT' OR (LineType IN ('ROOM','SERVICE','EQUIPMENT','CANCELLATION','NOSHOW','OTHER') AND UnitAmount>=0)))
+    CONSTRAINT CK_BillLine CHECK (
+        Quantity > 0 AND (
+            (LineType = 'DISCOUNT' AND UnitAmount < 0) OR
+            (LineType = 'PENALTY' AND UnitAmount > 0) OR
+            (LineType IN ('ROOM','SERVICE','EQUIPMENT','OTHER') AND UnitAmount >= 0)
+        )
+    )
 );
 
 CREATE TABLE dbo.[Payment] (
@@ -1140,8 +1158,8 @@ INSERT dbo.BillLine ([BillLineID], [BillID], [LineType], [Description], [Posting
     (14, 1, N'DISCOUNT', N'DISCOUNT', N'SEED:4', 1, -20, N'2027-01-04T23:00:00'),
     (21, 2, N'ROOM', N'ROOM', N'SEED:1', 1, 440, N'2027-01-05T23:00:00'),
     (22, 2, N'SERVICE', N'SERVICE', N'SEED:2', 1, 100, N'2027-01-05T23:00:00'),
-    (31, 3, N'CANCELLATION', N'CANCELLATION', N'SEED:1', 1, 200, N'2027-01-07T23:00:00'),
-    (51, 5, N'NOSHOW', N'NOSHOW', N'SEED:1', 1, 220, N'2027-01-12T23:00:00');
+    (31, 3, N'PENALTY', N'Cancellation charge', N'CANCELLATION:3', 1, 200, N'2027-01-07T23:00:00'),
+    (51, 5, N'PENALTY', N'No-show charge', N'NOSHOW:5', 1, 220, N'2027-01-12T23:00:00');
 SET IDENTITY_INSERT dbo.BillLine OFF;
 
 SET IDENTITY_INSERT dbo.BillLine ON;
@@ -1159,7 +1177,7 @@ INSERT dbo.BillLine ([BillLineID], [BillID], [LineType], [Description], [Posting
     (1801, 18, N'ROOM', N'Room charges', N'SEED:1', 1, 440, N'2026-02-18T09:35:00'),
     (1901, 19, N'ROOM', N'Room charges', N'SEED:1', 1, 440, N'2026-02-19T09:35:00'),
     (1902, 19, N'EQUIPMENT', N'Extra bed', N'SEED:2', 2, 40, N'2026-02-19T09:35:00'),
-    (2001, 20, N'CANCELLATION', N'Cancellation charge', N'SEED:1', 1, 220, N'2026-04-05T09:05:00'),
+    (2001, 20, N'PENALTY', N'Cancellation charge', N'CANCELLATION:20', 1, 220, N'2026-04-05T09:05:00'),
     (2101, 21, N'ROOM', N'Room charges', N'SEED:1', 1, 325, N'2026-02-22T10:50:00'),
     (2201, 22, N'ROOM', N'Room charges', N'SEED:1', 1, 600, N'2026-03-09T10:50:00'),
     (2301, 23, N'ROOM', N'Room charges', N'SEED:1', 1, 660, N'2026-03-11T10:50:00'),
@@ -1169,7 +1187,7 @@ INSERT dbo.BillLine ([BillLineID], [BillID], [LineType], [Description], [Posting
     (2501, 25, N'ROOM', N'Room charges', N'SEED:1', 1, 1290, N'2026-03-24T11:05:00'),
     (2502, 25, N'SERVICE', N'Service', N'SEED:2', 2, 20, N'2026-03-24T11:05:00'),
     (2503, 25, N'SERVICE', N'Service', N'SEED:3', 1, 110, N'2026-03-24T11:05:00'),
-    (2601, 26, N'CANCELLATION', N'Cancellation charge', N'SEED:1', 1, 198, N'2026-03-22T04:05:00'),
+    (2601, 26, N'PENALTY', N'Cancellation charge', N'CANCELLATION:26', 1, 198, N'2026-03-22T04:05:00'),
     (2701, 27, N'ROOM', N'Room charges', N'SEED:1', 1, 1000, N'2026-04-11T10:20:00'),
     (2702, 27, N'SERVICE', N'Service', N'SEED:2', 1, 120, N'2026-04-11T10:20:00'),
     (2901, 29, N'ROOM', N'Room charges', N'SEED:1', 1, 970, N'2026-04-11T09:35:00'),
@@ -1192,16 +1210,16 @@ INSERT dbo.BillLine ([BillLineID], [BillID], [LineType], [Description], [Posting
     (4101, 41, N'ROOM', N'Room charges', N'SEED:1', 1, 1050, N'2026-07-16T11:05:00'),
     (4102, 41, N'SERVICE', N'Service', N'SEED:2', 1, 100, N'2026-07-16T11:05:00'),
     (4201, 42, N'ROOM', N'Room charges', N'SEED:1', 1, 600, N'2026-07-28T11:05:00'),
-    (4301, 43, N'CANCELLATION', N'Cancellation charge', N'SEED:1', 1, 220, N'2026-08-02T19:05:00'),
+    (4301, 43, N'PENALTY', N'Cancellation charge', N'CANCELLATION:43', 1, 220, N'2026-08-02T19:05:00'),
     (4401, 44, N'ROOM', N'Room charges', N'SEED:1', 1, 1020, N'2026-08-16T10:20:00'),
     (4402, 44, N'SERVICE', N'Service', N'SEED:2', 1, 100, N'2026-08-16T10:20:00'),
     (4403, 44, N'DISCOUNT', N'10% promotion', N'SEED:3', 1, -102, N'2026-08-16T10:20:00'),
-    (4501, 45, N'NOSHOW', N'No-show charge', N'SEED:1', 1, 200, N'2026-08-18T23:00:00'),
-    (4601, 46, N'CANCELLATION', N'Cancellation charge', N'SEED:1', 1, 640, N'2026-08-19T00:05:00'),
+    (4501, 45, N'PENALTY', N'No-show charge', N'NOSHOW:45', 1, 200, N'2026-08-18T23:00:00'),
+    (4601, 46, N'PENALTY', N'Cancellation charge', N'CANCELLATION:46', 1, 640, N'2026-08-19T00:05:00'),
     (4701, 47, N'ROOM', N'Room charges', N'SEED:1', 1, 200, N'2026-09-06T10:20:00'),
     (4801, 48, N'ROOM', N'Room charges', N'SEED:1', 1, 840, N'2026-09-16T11:05:00'),
     (4901, 49, N'ROOM', N'Room charges', N'SEED:1', 1, 1080, N'2026-09-21T11:05:00'),
-    (5001, 50, N'NOSHOW', N'No-show charge', N'SEED:1', 1, 500, N'2026-09-21T23:00:00'),
+    (5001, 50, N'PENALTY', N'No-show charge', N'NOSHOW:50', 1, 500, N'2026-09-21T23:00:00'),
     (5101, 51, N'ROOM', N'Room charges', N'SEED:1', 1, 800, N'2026-09-27T10:20:00'),
     (5201, 52, N'ROOM', N'Room charges', N'SEED:1', 1, 1280, N'2026-10-08T11:05:00'),
     (5301, 53, N'ROOM', N'Room charges', N'SEED:1', 1, 1170, N'2026-10-14T11:05:00'),
@@ -1212,7 +1230,7 @@ INSERT dbo.BillLine ([BillLineID], [BillID], [LineType], [Description], [Posting
     (5602, 56, N'SERVICE', N'Service', N'SEED:2', 1, 120, N'2026-11-07T10:20:00'),
     (5701, 57, N'ROOM', N'Room charges', N'SEED:1', 1, 680, N'2026-11-07T10:50:00'),
     (5702, 57, N'OTHER', N'Minibar', N'SEED:2', 1, 45, N'2026-11-07T10:50:00'),
-    (5801, 58, N'CANCELLATION', N'Cancellation charge', N'SEED:1', 1, 198, N'2026-11-07T14:05:00'),
+    (5801, 58, N'PENALTY', N'Cancellation charge', N'CANCELLATION:58', 1, 198, N'2026-11-07T14:05:00'),
     (5901, 59, N'ROOM', N'Room charges', N'SEED:1', 1, 1320, N'2026-11-24T09:35:00'),
     (6001, 60, N'ROOM', N'Room charges', N'SEED:1', 1, 740, N'2026-12-07T10:20:00'),
     (6101, 61, N'ROOM', N'Room charges', N'SEED:1', 1, 400, N'2026-12-09T10:20:00'),
@@ -1305,4 +1323,4 @@ SELECT DB_NAME() AS DatabaseName,
        (SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped=0) AS UserTables,
        (SELECT COUNT(*) FROM sys.foreign_keys) AS ForeignKeys,
        (SELECT COUNT(*) FROM dbo.Reservation) AS SampleReservations,
-       'Shared database ready' AS SetupStatus;
+       'Shared tables and sample data ready' AS SetupStatus;
