@@ -1,5 +1,5 @@
--- Shared scalar function for Member 1 and booking amendments.
--- Run once. Preserve a same-named scalar function if the team has already installed one.
+-- Shared scalar function for room availability (Member 1, also used for booking amendments).
+-- Run after 01_build.sql. Re-running replaces the function with this version.
 USE [GSHG_Team];
 GO
 SET NOCOUNT ON;
@@ -17,17 +17,17 @@ IF NOT EXISTS (
 )
     THROW 51002, 'The PENALTY build is missing. Run 01_build.sql on a fresh database first.', 1;
 
-IF OBJECT_ID(N'dbo.RoomMaintenance',N'U') IS NULL
+IF OBJECT_ID(N'dbo.Room',N'U') IS NULL
+   OR OBJECT_ID(N'dbo.Reservation',N'U') IS NULL
    OR OBJECT_ID(N'dbo.ReservationRoom',N'U') IS NULL
+   OR OBJECT_ID(N'dbo.RoomMaintenance',N'U') IS NULL
     THROW 51001, 'Run 01_build.sql first.', 1;
-IF OBJECT_ID(N'dbo.fnRoomFree',N'FN') IS NOT NULL
-BEGIN
-    PRINT 'Existing dbo.fnRoomFree retained. Run 03_verify.sql to check its behaviour.';
-    RETURN;
-END;
 
+-- Returns 1 if the room can be used for [CheckInAt, CheckOutAt), otherwise 0.
+-- Pass the booked room's own ReservationRoomID as the last argument when re-checking it,
+-- so it does not clash with itself; otherwise pass NULL.
 EXEC sys.sp_executesql N'
-CREATE FUNCTION dbo.fnRoomFree
+CREATE OR ALTER FUNCTION dbo.fnRoomFree
 (
     @RoomID int,
     @CheckInAt datetime2(0),
@@ -37,12 +37,15 @@ CREATE FUNCTION dbo.fnRoomFree
 RETURNS bit
 AS
 BEGIN
+    -- invalid period
     IF @CheckInAt IS NULL OR @CheckOutAt IS NULL OR @CheckInAt >= @CheckOutAt
         RETURN 0;
 
+    -- missing or inactive room
     IF NOT EXISTS (SELECT 1 FROM dbo.Room WHERE RoomID = @RoomID AND IsActive = 1)
         RETURN 0;
 
+    -- active booking overlapping the period (early arrival uses ActualCheckInAt)
     IF EXISTS (
         SELECT 1
         FROM dbo.ReservationRoom rr
@@ -55,6 +58,7 @@ BEGIN
     )
         RETURN 0;
 
+    -- PLANNED blocks its scheduled window; IN_PROGRESS blocks until completed
     IF EXISTS (
         SELECT 1
         FROM dbo.RoomMaintenance m
@@ -66,4 +70,4 @@ BEGIN
 
     RETURN 1;
 END;';
-PRINT 'Shared dbo.fnRoomFree installed.';
+PRINT 'dbo.fnRoomFree installed.';
