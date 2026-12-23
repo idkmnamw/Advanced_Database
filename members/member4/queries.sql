@@ -4,6 +4,8 @@ SQL Server 2022 | Database: GSHG_Team
 Runs seven read-only reports. Build the team database first.
 Run the whole file, or select one complete block between GO lines.
 The default periods match the supplied sample data. Times are hotel-local.
+Q2 reports date-change history. The amendment procedure in features.sql writes
+date and category changes; reporting Q2 does not edit bookings.
 */
 
 -- Q1 | Late cancellations and the fee assessed at the time

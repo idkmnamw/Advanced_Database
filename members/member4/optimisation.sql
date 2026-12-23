@@ -5,6 +5,10 @@ created. The shared Cancellation table and its data are not changed.
 
 Before: the cancellation row also stores its optional reason.
 After: a narrow core stores report fields; a detail table stores reasons.
+Set @Copies = 1 for the seed baseline or 5000 for a synthetic scale test.
+Replicas keep the original data distribution, with new IDs in temp tables.
+Compare the cancellation source logical reads in Messages. Report the elapsed
+time separately. A smaller read count does not by itself imply lower latency.
 In a persistent design the detail primary key is also a foreign key to the core.
 */
 USE [GSHG_Team];
@@ -15,10 +19,13 @@ IF DB_NAME() <> N'GSHG_Team'
     THROW 51200, 'Run this experiment in GSHG_Team.', 1;
 
 DECLARE @ReportYear int = 2026;
+DECLARE @Copies int = 5000;  -- 1 = original row counts; 5000 = synthetic scale.
+IF @Copies NOT BETWEEN 1 AND 10000
+    THROW 51203, 'Choose 1 to 10000 copies.', 1;
 DECLARE @StartOfYear date = DATEFROMPARTS(@ReportYear, 1, 1);
 DECLARE @StartOfNextYear date = DATEADD(YEAR, 1, @StartOfYear);
 
-DROP TABLE IF EXISTS #M4Wide, #M4Core, #M4Reason, #M4Before, #M4After;
+DROP TABLE IF EXISTS #M4Wide, #M4Core, #M4Reason, #M4Before, #M4After, #M4Seed, #M4Reservation;
 
 CREATE TABLE #M4Wide (
     CancellationID int NOT NULL PRIMARY KEY CLUSTERED,
@@ -40,10 +47,31 @@ CREATE TABLE #M4Reason (
     Reason nvarchar(200) NOT NULL
 );
 
--- Snapshot the data once so the two versions use identical rows.
+-- Read permanent tables once. Keep the cancellation/booking link one-to-one
+-- in the synthetic dataset by assigning a new booking ID to each replica.
+;WITH Digits AS (
+    SELECT n FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS d(n)
+), Copies AS (
+    SELECT 1 + a.n + 10*b.n + 100*c.n + 1000*d.n AS CopyNumber
+    FROM Digits AS a CROSS JOIN Digits AS b CROSS JOIN Digits AS c CROSS JOIN Digits AS d
+)
+SELECT CONVERT(int, ROW_NUMBER() OVER (ORDER BY c.CancellationID, n.CopyNumber)) AS TestID,
+       r.HotelID, c.CancelledAt, c.ChargeAmount, c.Reason
+INTO #M4Seed
+FROM dbo.Cancellation AS c
+JOIN dbo.Reservation AS r ON r.ReservationID = c.ReservationID
+CROSS JOIN Copies AS n
+WHERE n.CopyNumber <= @Copies;
+
+CREATE TABLE #M4Reservation (
+    ReservationID int NOT NULL PRIMARY KEY CLUSTERED,
+    HotelID int NOT NULL
+);
+INSERT #M4Reservation (ReservationID, HotelID)
+SELECT TestID, HotelID FROM #M4Seed;
+
 INSERT #M4Wide (CancellationID, ReservationID, CancelledAt, ChargeAmount, Reason)
-SELECT CancellationID, ReservationID, CancelledAt, ChargeAmount, Reason
-FROM dbo.Cancellation;
+SELECT TestID, TestID, CancelledAt, ChargeAmount, Reason FROM #M4Seed;
 
 INSERT #M4Core (CancellationID, ReservationID, CancelledAt, ChargeAmount)
 SELECT CancellationID, ReservationID, CancelledAt, ChargeAmount FROM #M4Wide;
@@ -75,7 +103,7 @@ SET STATISTICS TIME ON;
 SELECT r.HotelID, MONTH(c.CancelledAt) AS MonthNumber, COUNT_BIG(*) AS CancellationCount
 INTO #M4Before
 FROM #M4Wide AS c
-JOIN dbo.Reservation AS r ON r.ReservationID = c.ReservationID
+JOIN #M4Reservation AS r ON r.ReservationID = c.ReservationID
 WHERE c.CancelledAt >= @StartOfYear AND c.CancelledAt < @StartOfNextYear
 GROUP BY ROLLUP (r.HotelID, MONTH(c.CancelledAt));
 
@@ -84,7 +112,7 @@ PRINT 'AFTER: same report against the narrow table';
 SELECT r.HotelID, MONTH(c.CancelledAt) AS MonthNumber, COUNT_BIG(*) AS CancellationCount
 INTO #M4After
 FROM #M4Core AS c
-JOIN dbo.Reservation AS r ON r.ReservationID = c.ReservationID
+JOIN #M4Reservation AS r ON r.ReservationID = c.ReservationID
 WHERE c.CancelledAt >= @StartOfYear AND c.CancelledAt < @StartOfNextYear
 GROUP BY ROLLUP (r.HotelID, MONTH(c.CancelledAt));
 
@@ -104,6 +132,9 @@ OR EXISTS (
     THROW 51202, 'Vertical partitioning changed the report results.', 1;
 
 SELECT @ReportYear AS ReportYear,
+       @Copies AS CopiesPerSampleRow,
+       CASE WHEN @Copies = 1 THEN 'Baseline sample'
+            ELSE 'Synthetic replication of sample data' END AS BenchmarkMode,
        (SELECT COUNT(*) FROM #M4Wide) AS SourceCancellations,
        (SELECT COUNT(*) FROM #M4Reason) AS ReasonsStoredSeparately,
        (SELECT CancellationCount FROM #M4After
@@ -121,4 +152,4 @@ LEFT JOIN dbo.Hotel AS h ON h.HotelID = a.HotelID
 ORDER BY CASE WHEN a.HotelID IS NULL THEN 1 ELSE 0 END, a.HotelID,
          CASE WHEN a.MonthNumber IS NULL THEN 1 ELSE 0 END, a.MonthNumber;
 
-DROP TABLE #M4Before, #M4After, #M4Reason, #M4Core, #M4Wide;
+DROP TABLE #M4Before, #M4After, #M4Reason, #M4Core, #M4Wide, #M4Seed, #M4Reservation;
