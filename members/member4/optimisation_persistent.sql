@@ -165,6 +165,12 @@ BEGIN CATCH
     THROW;
 END CATCH;
 
+-- Rebuild benchmark indexes after reloading to reduce differences in page packing.
+ALTER INDEX ALL ON m4bench.ReservationLookup REBUILD;
+ALTER INDEX ALL ON m4bench.CancellationWide REBUILD;
+ALTER INDEX ALL ON m4bench.CancellationCore REBUILD;
+ALTER INDEX ALL ON m4bench.CancellationReason REBUILD;
+
 -- Refresh comparable table statistics before collecting either measurement.
 UPDATE STATISTICS m4bench.CancellationWide WITH FULLSCAN;
 UPDATE STATISTICS m4bench.CancellationCore WITH FULLSCAN;
