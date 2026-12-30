@@ -1,8 +1,6 @@
 -- Member 5 optimisation: indexed view of monthly payment totals.
 USE GSHG_Team;
 GO
-IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;   -- clears a cancelled run
-GO
 SET ANSI_NULLS, ANSI_PADDING, ANSI_WARNINGS, ARITHABORT, CONCAT_NULL_YIELDS_NULL, QUOTED_IDENTIFIER ON;
 SET NUMERIC_ROUNDABORT OFF;
 GO
@@ -24,12 +22,8 @@ CREATE UNIQUE CLUSTERED INDEX UCX_M5_PaymentMonthly
 ON dbo.vw_M5_PaymentMonthly (HotelID, PaymentMethod, TransactionType, PaymentMonth);
 GO
 
--- Comparison test. Everything from here is rolled back at the end.
+-- Comparison test. The extra rows are rolled back at the end.
 BEGIN TRANSACTION;
-
--- Skip the refund check for the test rows; ROLLBACK turns it back on.
-IF OBJECT_ID(N'dbo.tr_M5_Payment_ValidateRefund', N'TR') IS NOT NULL
-    DISABLE TRIGGER dbo.tr_M5_Payment_ValidateRefund ON dbo.Payment;
 
 INSERT dbo.Payment (BillID, TransactionAt, TransactionType, Amount, PaymentMethod)
 SELECT TOP (50000) b.BillID,
