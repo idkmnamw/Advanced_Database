@@ -1,18 +1,11 @@
 /*
-Member 4 | Q5 optimisation: permanent-table vertical partitioning
-SQL Server 2022. Run the whole file in VS Code with no text selected.
-
-Source (read-only): GSHG_Team.dbo.Cancellation, Reservation and Hotel.
-Destination: GSHG_M4_Optimisation, created if it does not exist.
-Reruns reload only the four m4bench tables in the destination.
-Use @Copies = 1 for the sample or 5000 for the synthetic benchmark.
-
-Both versions use the same seeded data, reservation lookup, date filter,
-aggregation and comparable indexes. Only the cancellation layout differs.
-The four benchmark tables and their keys remain after disconnecting.
-The two report outputs are temporary scratch tables used for comparison.
+Member 4 | Q5 vertical partitioning benchmark (SQL Server 2022)
+Run the whole script in VS Code. Set @Copies to 1 for the sample
+or 5000 for the larger test. GSHG_Team is read-only; reruns reload
+only the benchmark tables in GSHG_M4_Optimisation.
 */
 
+-- Set up the separate benchmark database.
 USE [master];
 GO
 IF DB_ID(N'GSHG_Team') IS NULL
@@ -83,13 +76,15 @@ DECLARE @StartOfNextYear date = DATEADD(YEAR, 1, @StartOfYear);
 
 DROP TABLE IF EXISTS #M4PSeed, #M4PBefore, #M4PAfter;
 
--- Copy the source once; both layouts start from exactly the same rows.
+-- Copy the source once for both layouts.
 ;WITH Digits AS (
     SELECT n FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS d(n)
 ), Copies AS (
     SELECT 1 + a.n + 10*b.n + 100*c.n + 1000*d.n AS CopyNumber
-    FROM Digits AS a CROSS JOIN Digits AS b
-    CROSS JOIN Digits AS c CROSS JOIN Digits AS d
+    FROM Digits AS a
+    CROSS JOIN Digits AS b
+    CROSS JOIN Digits AS c
+    CROSS JOIN Digits AS d
 )
 SELECT CONVERT(int, ROW_NUMBER() OVER (ORDER BY c.CancellationID, n.CopyNumber)) AS TestID,
        r.HotelID, c.CancelledAt, c.ChargeAmount, c.Reason
@@ -108,7 +103,7 @@ IF NOT EXISTS (
 )
     THROW 51405, 'No source cancellations match the chosen report year.', 1;
 
--- Verify that the split is backed by an enabled, trusted foreign key.
+-- Check that SQL Server enforces the reason-to-core foreign key.
 IF NOT EXISTS (
     SELECT 1 FROM sys.foreign_keys
     WHERE name = N'FK_M4Reason_CancellationCore'
@@ -121,7 +116,7 @@ IF NOT EXISTS (
 BEGIN TRY
     BEGIN TRANSACTION;
 
-    -- Reload in foreign-key order. No source tables are changed.
+    -- Delete child rows first so the foreign keys stay valid.
     DELETE FROM m4bench.CancellationReason;
     DELETE FROM m4bench.CancellationCore;
     DELETE FROM m4bench.CancellationWide;
@@ -133,13 +128,14 @@ BEGIN TRY
     INSERT m4bench.CancellationWide (CancellationID, ReservationID, CancelledAt, ChargeAmount, Reason)
     SELECT TestID, TestID, CancelledAt, ChargeAmount, Reason FROM #M4PSeed;
 
+    -- Split the wide rows into report columns and optional reasons.
     INSERT m4bench.CancellationCore (CancellationID, ReservationID, CancelledAt, ChargeAmount)
     SELECT CancellationID, ReservationID, CancelledAt, ChargeAmount FROM m4bench.CancellationWide;
 
     INSERT m4bench.CancellationReason (CancellationID, Reason)
     SELECT CancellationID, Reason FROM m4bench.CancellationWide WHERE Reason IS NOT NULL;
 
-    -- Reconstruct all original rows, including cancellations without a reason.
+    -- Rejoin the reason and check for differences in either direction.
     IF EXISTS (
         SELECT CancellationID, ReservationID, CancelledAt, ChargeAmount, Reason
         FROM m4bench.CancellationWide
@@ -171,12 +167,12 @@ ALTER INDEX ALL ON m4bench.CancellationWide REBUILD;
 ALTER INDEX ALL ON m4bench.CancellationCore REBUILD;
 ALTER INDEX ALL ON m4bench.CancellationReason REBUILD;
 
--- Refresh comparable table statistics before collecting either measurement.
+-- Refresh statistics before measuring either query.
 UPDATE STATISTICS m4bench.CancellationWide WITH FULLSCAN;
 UPDATE STATISTICS m4bench.CancellationCore WITH FULLSCAN;
 UPDATE STATISTICS m4bench.ReservationLookup WITH FULLSCAN;
 
--- Only the two Q5 queries are measured. Read logical reads in Messages.
+-- Run Q5 on each layout. Compare logical reads in Messages.
 BEGIN TRY
     PRINT 'BEFORE: Q5 using the permanent wide cancellation table';
     SET STATISTICS IO ON;
@@ -206,6 +202,7 @@ BEGIN CATCH
     THROW;
 END CATCH;
 
+-- Fail if either Q5 result contains a row missing from the other.
 IF EXISTS (
     SELECT HotelID, MonthNumber, CancellationCount FROM #M4PBefore
     EXCEPT

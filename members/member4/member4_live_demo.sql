@@ -1,16 +1,11 @@
--- GSHG | Member 4 presentation: one SQL file for VS Code
--- Setup: on a LOCAL presentation copy with fictional data, run database/01_build.sql,
--- database/02_room_availability.sql, and members/member4/features.sql. Select GSHG_Team.
--- Group order: Members 1 and 3 first; Member 4 next. Allow Member 5 to show the bills afterward.
+-- Member 4 | Cancellation and no-show demo
+-- Local setup: run database/01_build.sql, database/02_room_availability.sql
+-- and members/member4/features.sql. Select GSHG_Team.
+-- Present after Members 1 and 3; hand off to Member 5 for billing.
 --
--- Leave @DemoMode at PREVIEW for the read-only starting state. For the live demo,
--- change it to LIVE and run the whole file (no text selected). Successful procedures
--- commit sample bookings 6, 7 and 8. Use LIVE once per fresh copy; never use it on a
--- shared working database. To show the saved results again, switch to REVIEW.
---
--- What to say: "One minute changes the cancellation fee. After a late cancellation
--- the room becomes available again, and the penalty appears on the bill."
--- Keep queries.sql and optimisation.sql open separately for questions.
+-- PREVIEW shows the starting data. LIVE writes demo events for bookings
+-- 6, 7 and 8: run it once on a fresh local copy, never on the shared database.
+-- REVIEW shows the saved results without writing. Run the whole file.
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
@@ -136,8 +131,8 @@ BEGIN
            CASE @Before WHEN 0 THEN 'Booked' ELSE 'Available' END AS BeforeCancellation,
            CASE @After WHEN 1 THEN 'Available' ELSE 'Booked' END AS AfterCancellation;
 
-    -- 4. Show the assessed cancellation trigger. Booking 6 is still Confirmed,
-    -- so a direct cancellation row cannot be saved. Roll back even if it slips through.
+    -- 4. Check that a direct cancellation insert for confirmed booking 6 fails.
+    -- Roll back if the insert unexpectedly succeeds.
     BEGIN TRY
         BEGIN TRANSACTION;
         INSERT dbo.Cancellation (ReservationID, CancelledAt, ChargeAmount, Reason)

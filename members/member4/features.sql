@@ -1,10 +1,7 @@
--- Member 4 | GSHG_Team: constraints and cancellation / no-show features
--- Team installation. For local testing, change only the USE statement in a private copy.
--- Requires the current shared schema, where dbo.BillLine accepts PENALTY.
--- Installs modules and one checked history constraint; it does not replace tables.
--- Member 4 constraint: CK_DateChange_BeforeArrival. Existing CK_Cancellation remains in the shared build.
--- Main assessed procedure: usp_CancelReservation. Main assessed trigger: trg_Cancellation_Validate.
--- Supporting no-show procedure uses the same agreed prices and billing helper.
+-- Member 4 | Reservations, cancellations and no-shows
+-- Run after the shared setup on GSHG_Team. Use a private copy for testing.
+-- Assessed objects: CK_DateChange_BeforeArrival, usp_CancelReservation,
+-- and trg_Cancellation_Validate. BillLine must support PENALTY entries.
 USE [GSHG_Team];
 GO
 -- Validate old history as well as new writes.
@@ -224,11 +221,8 @@ BEGIN
 END;
 GO
 
--- 3. MEMBER 4'S CHOSEN STORED PROCEDURE.
--- Pending and Confirmed follow the SAME late-cancellation rule.
--- Early cancellations cost zero without requiring unused price quotations.
--- Late cancellations require an agreed first-night amount for every booked room.
--- Less than 48 hours means > check-in minus 48 hours, NOT DATEDIFF(HOUR,...) < 48.
+-- Cancellation is free at exactly 48 hours. Inside that window,
+-- charge the agreed first night for each booked room.
 CREATE OR ALTER PROCEDURE dbo.usp_CancelReservation
     @ReservationID INT,
     @CancelledAt DATETIME2(0),
@@ -275,8 +269,8 @@ BEGIN
             IF @PricedRooms<>@RoomCount THROW 51006,'An agreed first-night price is missing.',1;
         END;
 
-        -- The trigger requires the reservation to be cancelled first. Everything
-        -- remains in this transaction, so a later failure undoes the status change.
+        -- Change the status first so the trigger accepts the event.
+        -- A billing failure rolls back both changes.
         UPDATE dbo.Reservation SET Status = 'Cancelled' WHERE ReservationID = @ReservationID;
         INSERT dbo.Cancellation (ReservationID, CancelledAt, ChargeAmount, Reason)
         VALUES (@ReservationID, @CancelledAt, @Charge, NULLIF(TRIM(@Reason), N''));
@@ -292,7 +286,7 @@ BEGIN
 END;
 GO
 
--- Extra procedure supports no-show records using the BOOKED rate plan.
+-- Apply the no-show policy from the booked rate plan.
 CREATE OR ALTER PROCEDURE dbo.usp_RecordNoShow
     @ReservationID INT,
     @RecordedAt DATETIME2(0),

@@ -1,15 +1,9 @@
 /*
-Member 4 | Q5 optimisation: vertical partitioning
-Run this whole file in GSHG_Team. Only session-local temporary tables are
-created. The shared Cancellation table and its data are not changed.
-
-Before: the cancellation row also stores its optional reason.
-After: a narrow core stores report fields; a detail table stores reasons.
-Set @Copies = 1 for the seed baseline or 5000 for a synthetic scale test.
-Replicas keep the original data distribution, with new IDs in temp tables.
-Compare the cancellation source logical reads in Messages. Report the elapsed
-time separately. A smaller read count does not by itself imply lower latency.
-In a persistent design the detail primary key is also a foreign key to the core.
+Member 4 | Q5 temporary-table benchmark
+Run the whole file in GSHG_Team. It only reads the shared tables.
+@Copies = 1 uses the sample; 5000 creates a larger synthetic test.
+Q5 reads the core table without the optional Reason column.
+Compare logical reads in Messages; report elapsed time separately.
 */
 USE [GSHG_Team];
 GO
@@ -47,8 +41,7 @@ CREATE TABLE #M4Reason (
     Reason nvarchar(200) NOT NULL
 );
 
--- Read permanent tables once. Keep the cancellation/booking link one-to-one
--- in the synthetic dataset by assigning a new booking ID to each replica.
+-- Give each sample copy its own cancellation and booking IDs.
 ;WITH Digits AS (
     SELECT n FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) AS d(n)
 ), Copies AS (
@@ -79,7 +72,7 @@ SELECT CancellationID, ReservationID, CancelledAt, ChargeAmount FROM #M4Wide;
 INSERT #M4Reason (CancellationID, Reason)
 SELECT CancellationID, Reason FROM #M4Wide WHERE Reason IS NOT NULL;
 
--- Confirm a LEFT JOIN reconstructs all original rows including NULL reasons.
+-- Check that the split rows reconstruct the original data, including NULL reasons.
 IF EXISTS (
     SELECT CancellationID, ReservationID, CancelledAt, ChargeAmount, Reason FROM #M4Wide
     EXCEPT

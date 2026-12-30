@@ -1,11 +1,7 @@
 /*
-GSHG Team | Member 4: changes, cancellations and no-shows
-SQL Server 2022 | Database: GSHG_Team
-Runs seven read-only reports. Build the team database first.
-Run the whole file, or select one complete block between GO lines.
-The default periods match the supplied sample data. Times are hotel-local.
-Q2 reports date-change history. The amendment procedure in features.sql writes
-date and category changes; reporting Q2 does not edit bookings.
+Member 4 | Seven read-only reports for GSHG_Team
+Run the shared build first. Execute the whole file or one GO-delimited
+report with GSHG_Team selected. The default dates use local hotel time.
 */
 
 -- Q1 | Late cancellations and the fee assessed at the time
@@ -30,7 +26,7 @@ ORDER BY c.CancelledAt DESC, r.ReservationID;
 GO
 
 -- Q2 | Original and revised stay dates for changes made in a month
--- Use ChangedAt (when the amendment happened), not the stay month.
+-- Filter by the date the amendment was recorded.
 DECLARE @ChangeMonth date = '20270101'; -- First day of the chosen month.
 
 SELECT dc.ReservationID,
@@ -118,9 +114,8 @@ ORDER BY t.IsGrandTotal, t.HotelID, t.IsMonthTotal, t.MonthNumber;
 GO
 
 -- Q6 | Hotel with the highest guest cancellation rate
--- Cohort: reservations scheduled to arrive in the selected year,
--- excluding those still Pending. No-shows stay in the denominator.
--- Rate = 100 * reservations with a Cancellation row / eligible reservations.
+-- Rate = cancellations / eligible bookings, shown as a percentage.
+-- Use the scheduled arrival year. Exclude Pending bookings but include no-shows.
 DECLARE @ArrivalYear int = 2027;
 
 ;WITH HotelCounts AS (
